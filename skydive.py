@@ -24,6 +24,11 @@ WAV = "/tmp/skydive_cmd.wav"
 NIM_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 BRAIN_MODEL = "qwen/qwen4-35b-a3b"          # requested by user
 EYES_FALLBACK = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+LOCAL_URL = "http://127.0.0.1:8099/v1/chat/completions"
+LOCAL_MODEL = "local-vlm"
+LLAMA_BIN = os.path.join(BASE, "llama/llama-server")
+VLM_MODEL = os.path.join(HOME, "models/vlm/vlm.gguf")
+VLM_MMPROJ = os.path.join(HOME, "models/vlm/mmproj.gguf")
 MAX_STEPS = 6
 REC_SECONDS = 7
 
@@ -92,9 +97,19 @@ def record_audio():
 
 
 def transcribe():
+    notify("🎧 Skydive", "Memproses suara...")
+    # Baca WAV manual (wave+numpy) supaya tidak bergantung pada PyAV yang bermasalah
+    import wave
+    import numpy as np
     from faster_whisper import WhisperModel
+    with wave.open(WAV, "rb") as w:
+        raw = w.readframes(w.getnframes())
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    peak = float(np.abs(audio).max())
+    if peak > 0:
+        audio = audio * min(0.9 / peak, 30.0)  # normalisasi biar whisper dengar
     model = WhisperModel("base", device="cpu", compute_type="int8")
-    segments, _ = model.transcribe(WAV, language="id")
+    segments, _ = model.transcribe(audio, language="id")
     text = " ".join(s.text.strip() for s in segments).strip()
     log(f"suara -> teks: {text!r}")
     return text
@@ -111,9 +126,38 @@ def screenshot():
         return base64.b64encode(f.read()).decode(), (1366, 768)
 
 
-def call_model(model, b64, w, h, task, history):
+def local_server_ready():
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8099/health", timeout=2)
+        return True
+    except Exception:
+        return False
+
+
+def ensure_local_server():
+    """Nyalakan llama-server lokal (fallback vision) kalau belum jalan."""
+    if local_server_ready():
+        return True
+    if not os.path.exists(VLM_MODEL) or not os.path.exists(LLAMA_BIN):
+        return False
+    log("menyalakan llama-server lokal (VLM 3B)...")
+    args = [LLAMA_BIN, "-m", VLM_MODEL, "--port", "8099", "-c", "4096",
+            "--host", "127.0.0.1", "-ngl", "0", "--no-webui"]
+    if os.path.exists(VLM_MMPROJ):
+        args += ["--mmproj", VLM_MMPROJ]
+    subprocess.Popen(args, stdout=open("/tmp/llama-server.log", "w"),
+                     stderr=subprocess.STDOUT, start_new_session=True)
+    for _ in range(90):
+        time.sleep(2)
+        if local_server_ready():
+            log("llama-server lokal SIAP")
+            return True
+    return False
+
+
+def call_model(provider, b64, w, h, task, history):
     body = {
-        "model": model,
+        "model": provider["model"],
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": [
@@ -124,12 +168,13 @@ def call_model(model, b64, w, h, task, history):
         "max_tokens": 600,
         "temperature": 0.2,
     }
+    headers = {"Content-Type": "application/json"}
+    if provider.get("key"):
+        headers["Authorization"] = "Bearer " + provider["key"]
     req = urllib.request.Request(
-        NIM_URL, data=json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + nim_key(),
-                 "Content-Type": "application/json"},
+        provider["url"], data=json.dumps(body).encode(), headers=headers,
     )
-    r = json.load(urllib.request.urlopen(req, timeout=90))
+    r = json.load(urllib.request.urlopen(req, timeout=120))
     msg = r["choices"][0]["message"]
     return (msg.get("content") or "").strip()
 
@@ -179,24 +224,30 @@ def run(task):
     b64, (w, h) = screenshot()
     history = []
     last_result = ""
+    providers = [
+        {"name": "nim-qwen", "url": NIM_URL, "model": BRAIN_MODEL, "key": nim_key()},
+        {"name": "nim-vl", "url": NIM_URL, "model": EYES_FALLBACK, "key": nim_key()},
+        {"name": "local-vlm", "url": LOCAL_URL, "model": LOCAL_MODEL, "key": ""},
+    ]
     for step in range(MAX_STEPS):
         act = None
-        raw = ""
-        for attempt in range(3):
-            for model in (BRAIN_MODEL, EYES_FALLBACK):
+        for attempt in range(2):
+            for prov in providers:
+                if prov["name"] == "local-vlm" and not ensure_local_server():
+                    continue
                 try:
-                    raw = call_model(model, b64, w, h, task, history + [
+                    raw = call_model(prov, b64, w, h, task, history + [
                         {"role": "assistant", "content": "state sebelumnya: " + (last_result or "mulai")},
                         {"role": "user", "content": f"Hasil aksi sebelumnya: {last_result or 'belum ada'}. Lanjut. Balas JSON saja."},
                     ])
                     act = parse_action(raw)
                     if act:
-                        log(f"step {step+1} model={model} aksi={act}")
+                        log(f"step {step+1} provider={prov['name']} aksi={act}")
                         break
                 except urllib.error.HTTPError as e:
-                    log(f"model {model} attempt {attempt+1}: HTTP {e.code}")
+                    log(f"{prov['name']} attempt {attempt+1}: HTTP {e.code}")
                 except Exception as e:
-                    log(f"model {model} attempt {attempt+1}: {str(e)[:100]}")
+                    log(f"{prov['name']} attempt {attempt+1}: {str(e)[:100]}")
                 time.sleep(2)
             if act:
                 break
@@ -218,18 +269,46 @@ def run(task):
     return False
 
 
+def show_error(e):
+    import traceback
+    tb = traceback.format_exc()
+    try:
+        with open(os.path.join(BASE, "crash.log"), "w") as f:
+            f.write(tb)
+    except Exception:
+        pass
+    log("CRASH: " + str(e)[:200])
+    try:
+        subprocess.run(["zenity", "--error", "--text",
+                        f"Skydive error:\n{str(e)[:300]}"], timeout=30)
+    except Exception:
+        pass
+
+
 def main():
-    if len(sys.argv) > 1:
-        task = " ".join(sys.argv[1:])
-    else:
-        if not record_audio():
-            task = input("Perintah (teks): ").strip()
+    try:
+        if len(sys.argv) > 1:
+            task = " ".join(sys.argv[1:])
         else:
-            task = transcribe()
-    if not task:
-        notify("🪂 Skydive", "Tidak ada perintah.")
-        return
-    run(task)
+            if not record_audio():
+                task = input("Perintah (teks): ").strip()
+            else:
+                task = transcribe()
+        if not task:
+            # suara tidak terdengar -> minta teks lewat dialog, jangan diam saja
+            try:
+                task = subprocess.run(
+                    ["zenity", "--entry", "--title", "Skydive",
+                     "--text", "Suara tidak terdengar. Ketik perintah:"],
+                    capture_output=True, text=True, timeout=120).stdout.strip()
+            except Exception:
+                task = ""
+        if not task:
+            notify("🪂 Skydive", "Tidak ada perintah.")
+            return
+        run(task)
+    except Exception as e:
+        show_error(e)
 
 
 if __name__ == "__main__":
