@@ -75,6 +75,11 @@ Early / experimental. The action loop, STT, icon and launcher are working;
 screen-understanding quality depends on the vision model behind the chain.
 PRs and ideas welcome.
 
+## References
+
+- [Skydive (OpenAI)](https://openai.com/index/meet-skydive/) — referensi asli yang ditiru.
+- YouTube: [10 NEW GitHub Repos You NEED to See! — AI Agents, Coding & Developer Tools](https://youtu.be/8DvwcZq2SU8) — referensi repo AI agent buat dicoba nantinya.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
