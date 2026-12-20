@@ -264,17 +264,49 @@ def run(task):
             msg = act.get("message", "selesai")
             notify("✅ Skydive", msg)
             log(f"selesai: {msg}")
-            return True
+            return msg
         time.sleep(1.0)
         b64, (w, h) = screenshot()
     notify("⏹️ Skydive", f"Berkhenti setelah {MAX_STEPS} langkah. Terakhir: {last_result}")
-    return False
+    return f"Berkhenti setelah {MAX_STEPS} langkah. Terakhir: {last_result}"
+
+
+def speak(text):
+    """Bicara keluar: edge-tts (suara Indonesia) lalu fallback spd-say."""
+    if not text:
+        return
+    try:
+        import asyncio
+        import edge_tts
+        mp3 = "/tmp/skydive_say.mp3"
+        asyncio.run(edge_tts.Communicate(text, "id-ID-GadisNeural").save(mp3))
+        subprocess.run(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", mp3],
+                       timeout=45)
+        return
+    except Exception as e:
+        log("edge-tts gagal: " + str(e)[:80])
+    try:
+        subprocess.run(["spd-say", "-l", "id", text], timeout=30)
+    except Exception:
+        pass
+
+
+def set_live_icon(on):
+    """Ganti icon.png di desktop: hijau (nyala) atau abu (mati)."""
+    src = os.path.join(BASE, "icon_live.png" if on else "icon_off.png")
+    dst = os.path.join(BASE, "icon.png")
+    try:
+        import shutil
+        shutil.copy(src, dst)
+    except Exception as e:
+        log("ganti icon gagal: " + str(e)[:80])
 
 
 def live_loop():
     """Mode live: dengar mic terus-menerus; begitu user bicara -> transkrip -> eksekusi."""
     import wave
     import numpy as np
+    set_live_icon(True)
     notify("🪂 Skydive LIVE", "Mendengar... bicaralah kapan saja.")
     log("live: mulai mendengar")
     proc = subprocess.Popen(
@@ -322,8 +354,10 @@ def live_loop():
                 text = " ".join(s.text.strip() for s in segments).strip()
                 log(f"live: terdengar {text!r}")
                 if text:
-                    run(text)
+                    res = run(text)
+                    speak(res if res else "Maaf, perintah diterima tapi model vision belum siap. Coba lagi sebentar.")
                     notify("🪂 Skydive LIVE", "Siaga lagi. Bicara kapan saja.")
+    set_live_icon(False)
 
 
 def show_error(e):
