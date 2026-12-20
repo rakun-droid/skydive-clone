@@ -79,6 +79,7 @@ PRs and ideas welcome.
 
 - [Skydive (OpenAI)](https://openai.com/index/meet-skydive/) — referensi asli yang ditiru.
 - YouTube: [10 NEW GitHub Repos You NEED to See! — AI Agents, Coding & Developer Tools](https://youtu.be/8DvwcZq2SU8) — referensi repo AI agent buat dicoba nantinya.
+- YouTube: [Pakai Claude Code $0?! Akses 1,3 Miliar Token Gratis](https://youtu.be/EfRElAI4jck) — referensi token gratis buat AI coding (bukan langsung untuk Skydive, tapi relevan kalau mau lanjut pakai agent ini).
 
 ## License
 
