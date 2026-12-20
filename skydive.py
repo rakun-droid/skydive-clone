@@ -69,8 +69,9 @@ def nim_key():
 
 
 def notify(title, body):
+    # notify-send rusak di sistem ini (libnotify mismatch) -> pakai zenity
     try:
-        subprocess.run(["notify-send", "-t", "8000", title, body], timeout=10)
+        subprocess.run(["zenity", "--notification", "--text", f"{title} — {body}"], timeout=10)
     except Exception:
         pass
 
