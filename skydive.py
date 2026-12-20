@@ -252,7 +252,9 @@ def run(task):
             if act:
                 break
         if not act:
-            notify("⚠️ Skydive", "Model vision NIM sedang down (content safety). Coba lagi sebentar lagi.")
+            notify("⚠️ Skydive",
+                   f"Perintah '{task[:50]}' DITERIMA ✅ tapi model vision belum siap "
+                   f"(NIM down & VLM lokal masih di-download). Coba lagi sebentar.")
             return False
         hist_entry = act
         res = execute(act)
@@ -267,6 +269,61 @@ def run(task):
         b64, (w, h) = screenshot()
     notify("⏹️ Skydive", f"Berkhenti setelah {MAX_STEPS} langkah. Terakhir: {last_result}")
     return False
+
+
+def live_loop():
+    """Mode live: dengar mic terus-menerus; begitu user bicara -> transkrip -> eksekusi."""
+    import wave
+    import numpy as np
+    notify("🪂 Skydive LIVE", "Mendengar... bicaralah kapan saja.")
+    log("live: mulai mendengar")
+    proc = subprocess.Popen(
+        ["arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    CHUNK = 8000  # 0.5 detik
+    ONSET_RMS = 3200
+    OFF_RMS = 1100
+    OFF_AFTER = 6   # 6 chunk hening = 3 detik
+    MAX_REC = 24    # 12 detik maksimum
+    recording = []
+    silence = 0
+    rec_chunks = 0
+    from faster_whisper import WhisperModel
+    model = None
+    while True:
+        raw = proc.stdout.read(CHUNK * 2)
+        if len(raw) < CHUNK * 2:
+            break
+        a = np.frombuffer(raw, dtype=np.int16).astype(np.float64)
+        rms = float(np.sqrt((a ** 2).mean()))
+        if not recording:
+            if rms > ONSET_RMS:
+                recording = [a]
+                rec_chunks = 1
+                silence = 0
+                notify("🎤 Skydive", "Mendengar perintah...")
+        else:
+            recording.append(a)
+            rec_chunks += 1
+            if rms < OFF_RMS:
+                silence += 1
+            else:
+                silence = 0
+            if silence >= OFF_AFTER or rec_chunks >= MAX_REC:
+                audio = np.concatenate(recording)
+                recording = []
+                silence = 0
+                peak = float(np.abs(audio).max())
+                if peak > 0:
+                    audio = (audio * min(0.9 / peak, 30.0)).astype(np.float32)
+                if model is None:
+                    model = WhisperModel("base", device="cpu", compute_type="int8")
+                segments, _ = model.transcribe(audio, language="id")
+                text = " ".join(s.text.strip() for s in segments).strip()
+                log(f"live: terdengar {text!r}")
+                if text:
+                    run(text)
+                    notify("🪂 Skydive LIVE", "Siaga lagi. Bicara kapan saja.")
 
 
 def show_error(e):
@@ -287,6 +344,9 @@ def show_error(e):
 
 def main():
     try:
+        if "--live" in sys.argv:
+            live_loop()
+            return
         if len(sys.argv) > 1:
             task = " ".join(sys.argv[1:])
         else:
