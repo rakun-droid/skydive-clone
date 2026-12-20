@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Skydive
+GenericName=Voice Computer Agent
+Comment=Bicara lalu biarkan Qwen menggerakkan laptopmu
+Exec=/home/raihanid/.local/share/skydive/run.sh
+Icon=/home/raihanid/.local/share/skydive/icon.png
+Terminal=false
+Categories=Utility;AudioVideo;
+StartupNotify=false
