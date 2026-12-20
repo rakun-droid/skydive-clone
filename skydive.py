@@ -145,13 +145,16 @@ def ensure_local_server():
             "--host", "127.0.0.1", "-ngl", "0", "--no-webui"]
     if os.path.exists(VLM_MMPROJ):
         args += ["--mmproj", VLM_MMPROJ]
-    subprocess.Popen(args, stdout=open("/tmp/llama-server.log", "w"),
-                     stderr=subprocess.STDOUT, start_new_session=True)
-    for _ in range(90):
+    proc = subprocess.Popen(args, stdout=open("/tmp/llama-server.log", "w"),
+                            stderr=subprocess.STDOUT, start_new_session=True)
+    for i in range(90):
         time.sleep(2)
         if local_server_ready():
             log("llama-server lokal SIAP")
             return True
+        if proc.poll() is not None:
+            log("llama-server mati saat start -> jangan tunggu")
+            return False
     return False
 
 
